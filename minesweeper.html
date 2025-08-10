@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Minesweeper — Single File</title>
+  <style>
+    :root{
+      --tile-size: 36px;
+      --gap: 6px;
+      --bg: #e9eef5;
+      --card: #fff;
+      --accent: #2b7a78;
+      --danger: #d9534f;
+      --shadow: 0 6px 18px rgba(20,30,40,0.08);
+      --rounded: 12px;
+    }
+    html,body{height:100%;}
+    body{
+      margin:0;
+      font-family: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial;
+      background: linear-gradient(180deg, #f4f7fb 0%, #e9eef5 100%);
+      display:flex;align-items:center;justify-content:center; padding:28px;
+      color:#0f1720;
+    }
+    .app{
+      width: min(960px, 96vw);
+      background:var(--card);
+      border-radius:var(--rounded);
+      box-shadow:var(--shadow);
+      padding:18px;
+    }
+    header{display:flex;gap:12px;align-items:center;justify-content:space-between;margin-bottom:12px}
+    .title{display:flex;align-items:center;gap:12px}
+    h1{font-size:20px;margin:0}
+    .controls{display:flex;gap:12px;align-items:center}
+    select, button{padding:8px 12px;border-radius:10px;border:1px solid #d8e1ea;background:white;font-weight:600}
+    .hud{display:flex;gap:16px;align-items:center}
+    .counter{min-width:68px;padding:6px 10px;border-radius:8px;background:#111;color:#fff;font-family:monospace;text-align:center}
+    .smiley{font-size:20px;padding:6px 10px;border-radius:8px;background:#ffd;cursor:pointer;border:1px solid #e5c85b}
+    main{display:flex;gap:18px}
+    .board-wrap{flex:1}
+    .board{
+      display:grid;
+      gap:var(--gap);
+      background:linear-gradient(180deg,#dfe9f3,#f7fbff);
+      padding:16px;border-radius:12px;justify-content:center;align-items:center
+    }
+    .tile{
+      width:var(--tile-size);height:var(--tile-size);display:grid;place-items:center;user-select:none;
+      border-radius:8px;font-weight:700;cursor:pointer;border:1px solid rgba(20,30,40,0.06);
+      background:linear-gradient(180deg,#fff,#eef4fb);
+      box-shadow: 0 2px 0 rgba(255,255,255,0.6) inset;
+      font-family:monospace;font-size:14px;color:#123;
+    }
+    .tile.revealed{background:linear-gradient(180deg,#e9eef5,#d8e3ef);cursor:default;box-shadow:none;border:1px solid rgba(10,20,30,0.04)}
+    .tile.flag{background:linear-gradient(180deg,#fff,#ffeef0)}
+    .tile.mine{background:linear-gradient(180deg,#ffe6e6,#ffd7d7);color:var(--danger)}
+    .tile[data-n="1"]{color:#144b9c}
+    .tile[data-n="2"]{color:#1f8b4c}
+    .tile[data-n="3"]{color:#c43a23}
+    .tile[data-n="4"]{color:#2a2aa5}
+    .tile[data-n="5"]{color:#a12d74}
+    .tile[data-n="6"]{color:#1f6a6a}
+    .tile[data-n="7"]{color:#222}
+    .tile[data-n="8"]{color:#555}
+    footer{margin-top:14px;font-size:13px;color:#49606f;display:flex;justify-content:space-between}
+    @media (max-width:520px){:root{--tile-size:32px;--gap:4px} .title h1{font-size:16px}}
+  </style>
+</head>
+<body>
+  <div class="app" role="application">
+    <header>
+      <div class="title">
+        <h1>Minesweeper</h1>
+        <div style="font-size:12px;color:#556">Classic — left click reveal, right click flag (or long-press on mobile)</div>
+      </div>
+      <div class="controls">
+        <div class="hud">
+          <div id="mineCounter" class="counter">000</div>
+          <button id="resetBtn" class="smiley" title="Reset">🙂</button>
+          <div id="timer" class="counter">000</div>
+        </div>
+        <select id="difficulty" aria-label="Difficulty">
+          <option value="easy">Easy — 9x9, 10 mines</option>
+          <option value="medium" selected>Medium — 16x16, 40 mines</option>
+          <option value="hard">Hard — 24x20, 99 mines</option>
+          <option value="custom">Custom...</option>
+        </select>
+      </div>
+    </header>
+
+    <main>
+      <div class="board-wrap">
+        <div id="board" class="board" tabindex="0" aria-label="Minesweeper board"></div>
+      </div>
+    </main>
+
+    <footer>
+      <div>Tip: Double-click a revealed number to chord (reveal neighbors if correct flags placed).</div>
+      <div>Save this file as <code>minesweeper.html</code> and open in your browser.</div>
+    </footer>
+  </div>
+
+<script>
+(() => {
+  // Game parameters for difficulties
+  const DIFFICULTIES = {
+    easy: {cols:9, rows:9, mines:10},
+    medium: {cols:16, rows:16, mines:40},
+    hard: {cols:24, rows:20, mines:99}
+  };
+
+  const boardEl = document.getElementById('board');
+  const mineCounterEl = document.getElementById('mineCounter');
+  const timerEl = document.getElementById('timer');
+  const resetBtn = document.getElementById('resetBtn');
+  const difficultySel = document.getElementById('difficulty');
+
+  let cols=16, rows=16, mines=40;
+  let grid = []; // cell objects
+  let started=false, gameOver=false, flags=0, revealedCount=0, totalCells=0;
+  let timerInterval=null, startTime=null;
+
+  function initFromDifficulty(key){
+    if(key==='custom'){
+      const c = parseInt(prompt('Columns (min 5, max 60)', 16));
+      const r = parseInt(prompt('Rows (min 5, max 40)', 16));
+      const m = parseInt(prompt('Mines (must be < cols*rows)', 40));
+      if(Number.isInteger(c) && Number.isInteger(r) && Number.isInteger(m) && c>=5 && r>=5 && m>0 && m<c*r){
+        cols=c; rows=r; mines=m;
+      } else { alert('Invalid custom values, falling back to medium.'); ({cols,rows,mines} = DIFFICULTIES.medium); }
+    } else {
+      ({cols,rows,mines} = DIFFICULTIES[key]);
+    }
+    totalCells = cols*rows;
+    document.documentElement.style.setProperty('--tile-size', Math.max(28, Math.min(44, Math.floor(360/cols))) + 'px');
+  }
+
+  function setHUD(){
+    mineCounterEl.textContent = String(mines - flags).padStart(3,'0');
+    timerEl.textContent = '000';
+  }
+
+  function buildGrid(){
+    grid = Array(rows).fill(null).map(()=>Array(cols).fill(null));
+    for(let r=0;r<rows;r++) for(let c=0;c<cols;c++){
+      grid[r][c] = {r,c,isMine:false,adj:0,revealed:false,flagged:false,el:null};
+    }
+  }
+
+  function placeMines(firstClickR, firstClickC){
+    // ensure first click is safe by avoiding that cell and its neighbors
+    const banned = new Set();
+    for(let dr=-1;dr<=1;dr++) for(let dc=-1;dc<=1;dc++){
+      const rr = firstClickR+dr, cc = firstClickC+dc;
+      if(rr>=0 && rr<rows && cc>=0 && cc<cols) banned.add(rr+','+cc);
+    }
+
+    let placed=0;
+    while(placed < mines){
+      const r = Math.floor(Math.random()*rows);
+      const c = Math.floor(Math.random()*cols);
+      if(banned.has(r+','+c)) continue;
+      const cell = grid[r][c];
+      if(cell.isMine) continue;
+      cell.isMine = true; placed++;
+    }
+    computeAdjacencies();
+  }
+
+  function computeAdjacencies(){
+    for(let r=0;r<rows;r++) for(let c=0;c<cols;c++){
+      if(grid[r][c].isMine) { grid[r][c].adj = -1; continue; }
+      let count=0;
+      for(let dr=-1;dr<=1;dr++) for(let dc=-1;dc<=1;dc++){
+        if(dr===0 && dc===0) continue;
+        const rr=r+dr, cc=c+dc;
+        if(rr>=0 && rr<rows && cc>=0 && cc<cols && grid[rr][cc].isMine) count++;
+      }
+      grid[r][c].adj = count;
+    }
+  }
+
+  function createBoardUI(){
+    boardEl.innerHTML='';
+    boardEl.style.gridTemplateColumns = `repeat(${cols}, ${getComputedStyle(document.documentElement).getPropertyValue('--tile-size')})`;
+    boardEl.style.gridTemplateRows = `repeat(${rows}, ${getComputedStyle(document.documentElement).getPropertyValue('--tile-size')})`;
+
+    for(let r=0;r<rows;r++) for(let c=0;c<cols;c++){
+      const cell = grid[r][c];
+      const el = document.createElement('div');
+      el.className='tile';
+      el.setAttribute('data-r', r); el.setAttribute('data-c', c);
+      el.setAttribute('role','button'); el.setAttribute('aria-label','covered tile');
+      // events
+      el.addEventListener('click', e => handleLeftClick(cell));
+      el.addEventListener('contextmenu', e => { e.preventDefault(); handleRightClick(cell); });
+      // double click to chord
+      el.addEventListener('dblclick', e => handleChord(cell));
+      // touch long press for flag (mobile)
+      let touchTimer=null;
+      el.addEventListener('touchstart', e => { if(gameOver) return; touchTimer = setTimeout(()=>{ handleRightClick(cell); }, 600); });
+      el.addEventListener('touchend', e => { if(touchTimer) { clearTimeout(touchTimer); touchTimer=null; } });
+
+      boardEl.appendChild(el);
+      cell.el = el;
+    }
+  }
+
+  function revealCell(cell){
+    if(cell.revealed || cell.flagged) return;
+    cell.revealed = true; revealedCount++;
+    const el = cell.el; el.classList.add('revealed'); el.setAttribute('aria-label','revealed');
+    if(cell.isMine){ el.classList.add('mine'); el.textContent = '💣'; return; }
+    if(cell.adj>0){ el.textContent = cell.adj; el.setAttribute('data-n', cell.adj); }
+    else { el.textContent = ''; }
+    // if adj==0, flood fill neighbors
+    if(cell.adj===0){
+      for(let dr=-1;dr<=1;dr++) for(let dc=-1;dc<=1;dc++){
+        if(dr===0 && dc===0) continue;
+        const rr=cell.r+dr, cc=cell.c+dc;
+        if(rr>=0 && rr<rows && cc>=0 && cc<cols) revealCell(grid[rr][cc]);
+      }
+    }
+  }
+
+  function handleLeftClick(cell){
+    if(gameOver) return;
+    if(!started){
+      started = true; placeMines(cell.r, cell.c); startTimer();
+    }
+    if(cell.flagged) return;
+    if(cell.isMine){
+      // reveal all mines
+      cell.el.classList.add('mine'); cell.el.textContent='💥'; endGame(false);
+      return;
+    }
+    revealCell(cell);
+    checkWin();
+  }
+
+  function handleRightClick(cell){
+    if(gameOver || cell.revealed) return;
+    cell.flagged = !cell.flagged;
+    if(cell.flagged){ cell.el.classList.add('flag'); cell.el.textContent = '🚩'; flags++; }
+    else { cell.el.classList.remove('flag'); cell.el.textContent = ''; flags--; }
+    mineCounterEl.textContent = String(Math.max(0, mines - flags)).padStart(3,'0');
+    checkWin();
+  }
+
+  function handleChord(cell){
+    if(gameOver || !cell.revealed || cell.adj<=0) return;
+    // count flagged neighbors
+    let flaggedNeighbors=0; const neighbors=[];
+    for(let dr=-1;dr<=1;dr++) for(let dc=-1;dc<=1;dc++){
+      if(dr===0 && dc===0) continue;
+      const rr=cell.r+dr, cc=cell.c+dc;
+      if(rr>=0 && rr<rows && cc>=0 && cc<cols){ neighbors.push(grid[rr][cc]); if(grid[rr][cc].flagged) flaggedNeighbors++; }
+    }
+    if(flaggedNeighbors === cell.adj){
+      neighbors.forEach(n=>{ if(!n.flagged && !n.revealed) handleLeftClick(n); });
+    }
+  }
+
+  function startTimer(){
+    startTime = Date.now();
+    if(timerInterval) clearInterval(timerInterval);
+    timerInterval = setInterval(()=>{
+      const s = Math.floor((Date.now()-startTime)/1000);
+      timerEl.textContent = String(Math.min(999,s)).padStart(3,'0');
+    }, 250);
+  }
+
+  function stopTimer(){ if(timerInterval) clearInterval(timerInterval); timerInterval=null; }
+
+  function endGame(won){
+    gameOver = true; stopTimer();
+    // reveal all mines if lost
+    if(!won){
+      for(let r=0;r<rows;r++) for(let c=0;c<cols;c++){
+        const cell = grid[r][c];
+        if(cell.isMine && !cell.revealed){ cell.el.classList.add('revealed','mine'); cell.el.textContent='💣'; }
+      }
+      resetBtn.textContent = '😵';
+      alert('Boom — you hit a mine! Try again.');
+    } else {
+      resetBtn.textContent = '😎';
+      alert('Congratulations — you cleared the minefield!');
+    }
+  }
+
+  function checkWin(){
+    if(revealedCount + mines === totalCells){ endGame(true); }
+  }
+
+  function resetGame(){
+    started=false; gameOver=false; flags=0; revealedCount=0; startTime=null; stopTimer();
+    resetBtn.textContent='🙂';
+    buildGrid(); createBoardUI(); setHUD();
+  }
+
+  // setup initial
+  difficultySel.addEventListener('change', e=>{ initFromDifficulty(e.target.value); resetGame(); });
+  resetBtn.addEventListener('click', resetGame);
+
+  // keyboard shortcuts
+  boardEl.addEventListener('keydown', e=>{
+    if(e.key === 'r'){ resetGame(); }
+  });
+
+  // initialize default difficulty
+  initFromDifficulty('medium'); resetGame();
+
+  // handle losing on mine reveal inside endGame triggered by left click
+  // but we need to find the mine that was clicked and call endGame(false) with revealing; modify left click reveal flow:
+  // small fix: in handleLeftClick if clicked mine, reveal all mines and endGame(false)
+
+  // Accessibility: prevent context menu on whole board
+  boardEl.addEventListener('contextmenu', e=>e.preventDefault());
+})();
+</script>
+</body>
+</html>
